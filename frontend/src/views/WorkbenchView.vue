@@ -70,6 +70,18 @@
       </tbody>
     </table>
 
+    <form v-if="actionValueFields.length" class="filter-bar" data-testid="action-values">
+      <label v-for="field in actionValueFields" :key="field" class="filter-item">
+        <span>{{ field }}</span>
+        <input v-model="actionValues[field]" :data-testid="`action-value-${field}`" :placeholder="`动作参数：${field}`" />
+      </label>
+      <span class="hint">执行动作时一并提交以上参数（如提交损毁证明需填授权书 id）</span>
+    </form>
+
+    <EvidencePanel v-if="isEvidenceModule" :module-key="meta.key" />
+
+    <pre v-if="pipelineData" class="pipeline-result" data-testid="pipeline-result">{{ pipelineJson }}</pre>
+
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
@@ -110,6 +122,7 @@ import {
 } from '@/api/backend-service'
 import { fetchJson } from '@/api/client'
 import type { EntryRow } from '@/data/types'
+import EvidencePanel from './EvidencePanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -121,6 +134,18 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const actionValues = ref<Record<string, string>>({})
+const pipelineData = ref<unknown>(null)
+const pipelineJson = computed(() =>
+  pipelineData.value ? JSON.stringify(pipelineData.value, null, 2) : '')
+
+const isEvidenceModule = ['evidence_grant', 'evidence_request', 'evidence_receipt'].includes(meta.key)
+
+// 需要随动作一起提交的参数（例如提交损毁证明要指定限域取证授权书）
+const actionValueFields = computed(() => {
+  if (meta.key === 'cargo_damage') return ['授权书编号', 'grant_id']
+  return []
+})
 
 // 跨模块引用字段（从模块配置读取）
 const refFieldMap: Record<string, string[]> = {
@@ -142,6 +167,9 @@ const refFieldMap: Record<string, string[]> = {
   incident_log: ['voyage_id', 'route_id'],
   discharge: ['voyage_id', 'cargo_manifest_id'],
   season_ban: ['route_id'],
+  evidence_grant: ['discharge_id'],
+  evidence_request: ['grant_id', '目标卸货单_id'],
+  evidence_receipt: [],
 }
 const refFields = computed(() => refFieldMap[meta.key] ?? [])
 
@@ -153,13 +181,21 @@ const pipelineLabels: Record<string, { label: string; path: string }> = {
   route: { label: '航线安全状态', path: '/api/pipeline/route/' },
   cargo_manifest: { label: '运单装卸核验', path: '/api/pipeline/manifest/' },
 }
+const pipelineSuffix: Record<string, string> = {
+  voyage: 'full-track',
+  vessel: 'panorama',
+  cargo_damage: 'trace',
+  route: 'safety',
+  cargo_manifest: 'delivery-check',
+}
 
 async function loadPipeline(row: EntryRow) {
   const info = pipelineLabels[meta.key]
   if (!info) return
   try {
-    pipelineData.value = await fetchJson(`${info.path}${row.id}/full-track`)
-    showPipeline.value = true
+    pipelineData.value = await fetchJson(
+      `${info.path}${row.id}/${pipelineSuffix[meta.key]}`,
+    )
   } catch {
     pipelineData.value = null
   }
@@ -175,7 +211,7 @@ function openCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, actionValues.value)
     if (!result.ok) throw new Error(result.message)
     // 执行成功后尝试刷新 pipeline 数据
     if (pipelineLabels[meta.key]) {

@@ -30,6 +30,8 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow | null
+  data?: Record<string, unknown> | null
 }
 
 export type OverviewResult = {
